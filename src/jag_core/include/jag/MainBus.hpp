@@ -148,6 +148,13 @@ public:
     mOpenBus = on;
   }
 
+  // An NTSC console: JOYBUTS's bit 4 (jaguar.v b[4], the core's ntsc input), which the BIOS reads
+  // to set the video timing.
+  void setNtsc( bool on )
+  {
+    mNtsc = on;
+  }
+
   // G_HIDATA, the GPU's gateway's hirdata: the high half of a phrase loaded or to store.
   std::uint32_t hidata() const
   {
@@ -187,6 +194,22 @@ public:
     return mGw[index( m )].loadData;
   }
 
+  // The loads that ended for the master's processor while it was stopped (attached at
+  // `UINT64_MAX`): the cycle each one's data was taken in (ddatld) and the data, oldest first;
+  // taken by the processor as it starts again or its run ends.
+  struct LateLoad
+  {
+    std::uint64_t cycle = 0;
+    std::uint32_t data = 0;
+  };
+
+  std::vector<LateLoad> takeLateLoads( Master m )
+  {
+    std::vector<LateLoad> loads;
+    loads.swap( mLateLoads[index( m )] );
+    return loads;
+  }
+
   // Jerry's timers, which writes on the bus program.
   Timers& timers()
   {
@@ -215,7 +238,7 @@ public:
 
   // JOYSTICK's high byte and JOYBUTS's low byte as a read gives them (jaguar.v joy[15:8], b[7:0]):
   // the rows of the column each port's half of the latch selects (jag_controller_mux.v), low for a
-  // button held; JOYBUTS's high bits a PAL console's.
+  // button held; JOYBUTS's high bits a PAL or an NTSC console's (bit 4, setNtsc).
   std::uint8_t joystickHigh() const
   {
     return padHigh( padRows( 0 ), padRows( 1 ) );
@@ -223,7 +246,8 @@ public:
 
   std::uint8_t joystickButtons() const
   {
-    return static_cast<std::uint8_t>( ( padRows( 0 ) & 3u ) | ( padRows( 1 ) & 3u ) << 2 | 0x60u );
+    return static_cast<std::uint8_t>( ( padRows( 0 ) & 3u ) | ( padRows( 1 ) & 3u ) << 2 | 0x60u |
+                                      ( mNtsc ? 0x10u : 0u ) );
   }
 
   // Tom's time base, PIT and interrupt control, which writes on the bus program.
@@ -596,6 +620,7 @@ private:
   std::uint8_t mJoyLatch = 0xff; // u374
   bool mJoyEnable = false;       // joyen
   bool mOpenBus = true;          // setOpenBus
+  bool mNtsc = false;            // setNtsc
 
   std::array<std::uint32_t, 2> mPads{};
 
@@ -643,6 +668,8 @@ private:
   // by master: the first cycle its processor has not handed over, and its request not yet stepped;
   // the emulated 68000's horizon after the RISCs'
   std::uint64_t mHorizon[3] = { UINT64_MAX, UINT64_MAX, UINT64_MAX };
+  static constexpr std::size_t LATE_LOADS = 2; // a processor has two external loads under way at most
+  std::vector<LateLoad> mLateLoads[2];
   std::uint64_t mPendingCycle[2] = { UINT64_MAX, UINT64_MAX };
   GatewayRequest mPending[2]{};
   bool mGpuAtJerry = false;
